@@ -1,0 +1,51 @@
+diff --git a/src/pipeline/RADETransmitStep.cpp b/src/pipeline/RADETransmitStep.cpp
+index ed6d3b7..e87a8a8 100644
+--- a/src/pipeline/RADETransmitStep.cpp
++++ b/src/pipeline/RADETransmitStep.cpp
+@@ -58,6 +58,10 @@ extern "C"
+ 
+ using namespace std::chrono_literals;
+ 
++#include <atomic>
++std::atomic<int> g_radeSilenceFrames{0};
++
++
+ #define FEATURE_FIFO_SIZE ((RADE_SPEECH_SAMPLE_RATE / LPCNET_FRAME_SIZE) * rade_n_features_in_out(dv_))
+ 
+ const int RADE_SCALING_FACTOR = 16383;
+@@ -197,12 +201,29 @@ short* RADETransmitStep::execute(short* inputSamples, int numInputSamples, int*
+             short pcm[LPCNET_FRAME_SIZE];
+             float features[NB_TOTAL_FEATURES];
+ 
+-            // Feature extraction
+-            inputSampleFifo_.read(pcm, LPCNET_FRAME_SIZE);
+-            FREEDV_BEGIN_VERIFIED_SAFE
+-            lpcnet_compute_single_frame_features(encState_, pcm, features, arch_);
+-            FREEDV_END_VERIFIED_SAFE
+-            
++        // Feature extraction
++        inputSampleFifo_.read(pcm, LPCNET_FRAME_SIZE);
++        FREEDV_BEGIN_VERIFIED_SAFE
++        lpcnet_compute_single_frame_features(encState_, pcm, features, arch_);
++        FREEDV_END_VERIFIED_SAFE
++
++        // === 【フェーズ2 本番】FARGAN特徴量(10ms)による有音/無音判定 ===
++        // 実測キャリブレーション結果に基づく閾値（フロア C0=-12.485 / 発話 C0>-8.0）
++        bool isSpeech = (features[0] > -8.0f) || (features[0] > -10.0f && features[19] > 0.0f);
++        if (isSpeech)
++        {
++            g_radeSilenceFrames.store(0, std::memory_order_relaxed);
++        }
++        else
++        {
++            // オーバーフロー防止のため上限(10000 = 100秒)で頭打ちにする
++            int current = g_radeSilenceFrames.load(std::memory_order_relaxed);
++            if (current < 10000)
++            {
++                g_radeSilenceFrames.store(current + 1, std::memory_order_relaxed);
++            }
++        }
++
+             if (featuresFile_)
+             {
+                 utFeatures_->write(features, NB_TOTAL_FEATURES);

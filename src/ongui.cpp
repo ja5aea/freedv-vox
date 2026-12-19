@@ -39,6 +39,8 @@ extern std::atomic<int>   g_analog;
 extern std::atomic<bool>   g_tx;
 extern std::atomic<int64_t> g_rxMutedUntilNs;
 extern std::atomic<int64_t> g_rxInputLatencyUs;
+extern std::atomic<int> g_radeSilenceFrames;
+
 
 // Maximum time to keep RX muted after TX while waiting for the radio to
 // confirm that it has stopped transmitting.
@@ -1820,6 +1822,7 @@ void MainFrame::togglePTT(void) {
             // === 【フェーズ1改造】仕様書3.1.3用の2秒タイマーをマルチ始動 ===
             log_info("[Phase 1] Starting Specification Phase-1 Timer (2000 ms)");
             m_savedTxLevel = g_txLevel; // ★追加：設定送信電力を退避
+            g_radeSilenceFrames.store(0, std::memory_order_relaxed); // ★追加：送信開始時に無音カウンタを0にリセット
             m_pttLimitTimer.Start(2000, wxTIMER_ONE_SHOT);
             m_pttLimitStage = 1;
 

@@ -221,6 +221,9 @@ wxWindow           *g_parent;
 std::atomic<float>  g_RxFreqOffsetHz;
 std::atomic<float>  g_TxFreqOffsetHz;
 
+extern std::atomic<int> g_radeSilenceFrames;
+
+
 // experimental mutex to make sound card callbacks mutually exclusive
 // TODO: review code and see if we need this any more, as fifos should
 // now be thread safe
@@ -2561,6 +2564,23 @@ void MainFrame::OnTimer(wxTimerEvent &evt)
             m_maxLevel *= LEVEL_BETA;
         }
     }
+       // === 【フェーズ2 本番】Stage 2（最小電力中）にFARGANで発声を検知したら即時復帰 ===
+    if (g_tx.load(std::memory_order_relaxed) && m_pttLimitStage == 2)
+    {
+        if (g_radeSilenceFrames.load(std::memory_order_relaxed) < 3) // 30ms以内に有音フレームあり
+        {
+            log_info("[Phase 2] Speech detected via FARGAN during Stage 2! Immediately restoring Normal Power.");
+            if (m_pttLimitTimer.IsRunning())
+            {
+                m_pttLimitTimer.Stop();
+            }
+            g_txLevel = m_savedTxLevel;
+            applyTxLevel();
+            m_pttLimitStage = 1;
+            m_pttLimitTimer.Start(2000, wxTIMER_ONE_SHOT);
+        }
+    }
+
  }
 
 #endif
@@ -2569,35 +2589,36 @@ void MainFrame::OnPTTLimitTimer(wxTimerEvent&)
 {
     if (g_tx.load(std::memory_order_relaxed))
     {
+        int silenceFrames = g_radeSilenceFrames.load(std::memory_order_relaxed);
+
         if (m_pttLimitStage == 1) // Stage 1（2秒監視中）
         {
-            if (m_maxLevel < 100) // 無音検出 ➔ 最小電力（-30.0 dB）へ移行
+            if (silenceFrames >= 200) // 直近2.0秒間（200フレーム）無音が継続 ➔ 最小電力へ
             {
-                log_info("[Phase 1] Silent_State == TRUE at 2s. Moving to Min Power (-30.0 dB) (Stage 2: 10s).");
-                g_txLevel = TX_ATTENUATION_MIN; // -30.0 dB (-300)
+                log_info("[Phase 2] FARGAN Silent_State == TRUE (%d frames) at 2s. Moving to Min Power (-30.0 dB) (Stage 2: 10s).", silenceFrames);
+                g_txLevel = TX_ATTENUATION_MIN;
                 applyTxLevel();
                 m_pttLimitStage = 2;
                 m_pttLimitTimer.Start(10000, wxTIMER_ONE_SHOT);
             }
-            else // 有音検出 ➔ 設定送信電力のまま監視継続
+            else // 直近2秒以内に発話あり ➔ 設定送信電力のまま監視継続
             {
-                log_info("[Phase 1] Speech detected at 2s. Keeping Normal Power (Stage 1: 2s loop).");
-                m_maxLevel = 0;
+                log_info("[Phase 2] FARGAN Speech active (silence=%d frames). Keeping Normal Power (Stage 1: 2s loop).", silenceFrames);
                 m_pttLimitStage = 1;
                 m_pttLimitTimer.Start(2000, wxTIMER_ONE_SHOT);
             }
         }
         else if (m_pttLimitStage == 2) // Stage 2（10秒制限満了 ➔ 設定送信電力へ復帰）
         {
-            log_info("[Phase 1] 10s Limit reached. Restoring Normal Power & returning to Stage 1 (2s loop).");
-            g_txLevel = m_savedTxLevel; // ユーザーの設定送信電力に復帰
+            log_info("[Phase 2] 10s Limit reached. Restoring Normal Power & returning to Stage 1 (2s loop).");
+            g_txLevel = m_savedTxLevel;
             applyTxLevel();
-            m_maxLevel = 0;
             m_pttLimitStage = 1;
             m_pttLimitTimer.Start(2000, wxTIMER_ONE_SHOT);
         }
     }
 }
+
 
 void MainFrame::topFrame_OnClose( wxCloseEvent& event )
 {
