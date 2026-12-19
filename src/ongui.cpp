@@ -1817,6 +1817,11 @@ void MainFrame::togglePTT(void) {
             m_totCurrentDurationMs = totMs;
             m_totWarningTimer.Start(500, wxTIMER_CONTINUOUS);
         }
+            // === 【フェーズ1改造】仕様書3.1.3用の2秒タイマーをマルチ始動 ===
+            log_info("[Phase 1] Starting Specification Phase-1 Timer (2000 ms)");
+            m_savedTxLevel = g_txLevel; // ★追加：設定送信電力を退避
+            m_pttLimitTimer.Start(2000, wxTIMER_ONE_SHOT);
+            m_pttLimitStage = 1;
 
         if (wxGetApp().m_pttInSerialPort)
         {
@@ -1851,8 +1856,29 @@ void MainFrame::togglePTT(void) {
         wxString fmtString = wxString::Format(MIC_SPKR_LEVEL_FORMAT_STR, wxNumberFormatter::ToString((double)wxGetApp().appConfiguration.filterConfiguration.micInChannel.volInDB, 1), DECIBEL_STR);
         m_txtMicSpkrLevelNum->SetLabel(fmtString);
     }
-    else
+
+        else
     {
+        // === 【フェーズ1改造】送信停止時にDTXタイマーを停止し設定送信電力＆Stage 0にリセット ===
+        if (m_pttLimitTimer.IsRunning())
+        {
+            m_pttLimitTimer.Stop();
+        }
+        if (m_pttLimitStage == 2)
+        {
+            g_txLevel = m_savedTxLevel;
+            applyTxLevel();
+        }
+        m_pttLimitStage = 0;
+        log_info("[Phase 1] TX stopped. DTX Timer stopped, Normal Power restored, reset to Stage 0.");
+
+        if (m_pttLimitTimer.IsRunning())
+        {
+            m_pttLimitTimer.Stop();
+        }
+        m_pttLimitStage = 0;
+        log_info("[Phase 1] TX stopped. DTX Timer stopped and reset to Stage 0.");
+
         micSpeakerBox->SetLabel("Speaker &Level");
 
         m_sliderMicSpkrLevel->SetValue(wxGetApp().appConfiguration.filterConfiguration.spkOutChannel.volInDB * 10);

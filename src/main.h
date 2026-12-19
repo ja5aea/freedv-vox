@@ -124,6 +124,7 @@ enum {
         ID_TIMER_TOT,           // Time-Out Timer
         ID_TIMER_TOT_WARNING,   // Polls remaining TOT time to show warning
         ID_TIMER_PTT_KEY_POLL,  // Polls physical PTT key state after a forced TX stop
+        ID_TIMER_PTT_LIMIT,
      };
 
 #define EXCHANGE_DATA_IN    0
@@ -360,6 +361,10 @@ class MainFrame : public TopFrame
         // TX stop, so a held key can't immediately restart TX -- see
         // m_pttKeyRequireRelease_ below.
         wxTimer                 m_pttKeyPollTimer;
+        wxTimer                 m_pttLimitTimer;
+        int                     m_pttLimitStage = 0;
+        int                     m_savedTxLevel = 0; // ★追加：DTX作動前の設定送信電力（0.1dB単位）を退避
+
 #endif
 
         // TOT warning state
@@ -526,6 +531,7 @@ class MainFrame : public TopFrame
         void OnTOTTimer(wxTimerEvent& evt);
         void OnTOTWarningTimer(wxTimerEvent& evt);
         void OnPttKeyPollTimer(wxTimerEvent& evt);
+        void OnPTTLimitTimer(wxTimerEvent& event);
         void playTotBeep_();
         void stopTotBeep_();
         
