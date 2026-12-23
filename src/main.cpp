@@ -2593,11 +2593,12 @@ void MainFrame::OnPTTLimitTimer(wxTimerEvent&)
 
         if (m_pttLimitStage == 1) // Stage 1（2秒監視中）
         {
-            if (silenceFrames >= 200) // 直近2.0秒間（200フレーム）無音が継続 ➔ 最小電力へ
+            if (silenceFrames >= 200) // 直近2.0秒間（200フレーム）無音が継続 ➔ 最小電力(-inf dB)へ
             {
-                log_info("[Phase 2] FARGAN Silent_State == TRUE (%d frames) at 2s. Moving to Min Power (-30.0 dB) (Stage 2: 10s).", silenceFrames);
+                log_info("[Phase 2] FARGAN Silent_State == TRUE (%d frames) at 2s. Moving to Min Power (-inf dB) (Stage 2: 10s).", silenceFrames);
                 g_txLevel = TX_ATTENUATION_MIN;
                 applyTxLevel();
+                g_txLevelScale.store(0.0f, std::memory_order_release); // ★この1行だけ追加
                 m_pttLimitStage = 2;
                 m_pttLimitTimer.Start(10000, wxTIMER_ONE_SHOT);
             }
