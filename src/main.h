@@ -363,7 +363,11 @@ class MainFrame : public TopFrame
         wxTimer                 m_pttKeyPollTimer;
         wxTimer                 m_pttLimitTimer;
         int                     m_pttLimitStage = 0;
-        int                     m_savedTxLevel = 0; // ★追加：DTX作動前の設定送信電力（0.1dB単位）を退避
+        int m_savedTxLevel = 0; // Saved TX attenuation level (in 0.1dB units) before silence timer
+
+        // MainFrame クラス内（メンバ変数）
+        bool m_farganVoxEnabled = false; // ★追加：FARGAN VOX 有効フラグ（初期値 OFF = マニュアルXMIT）
+        int m_voxRxGuardTicks = 0; // ★追加
 
 #endif
 
@@ -540,6 +544,8 @@ class MainFrame : public TopFrame
         
         void OnSetMonitorVKAudioVol( wxCommandEvent& event );
         void OnSetMonitorTxAudioVol( wxCommandEvent& event );
+        // MainFrame クラス内（イベントハンドラ宣言）
+        void OnSetFarganVox(wxCommandEvent& event); // ★追加
         
         void OnResetMicSpkrLevel(wxMouseEvent& event) override;
 

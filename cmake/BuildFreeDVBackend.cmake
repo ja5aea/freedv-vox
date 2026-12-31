@@ -1,9 +1,8 @@
 include(FetchContent)
-
 FetchContent_Declare(
     freedv_backend
-    GIT_REPOSITORY https://github.com/freedv/freedv-backend
-    GIT_TAG v1.0.1
+    GIT_REPOSITORY https://github.com/ja5aea/freedv-backend
+    GIT_TAG fargan-vox
 )
 
 FetchContent_MakeAvailable(freedv_backend)

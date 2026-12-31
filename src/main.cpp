@@ -222,6 +222,9 @@ std::atomic<float>  g_RxFreqOffsetHz;
 std::atomic<float>  g_TxFreqOffsetHz;
 
 extern std::atomic<int> g_radeSilenceFrames;
+extern std::atomic<int> g_radeSpeechFrames;
+extern std::atomic<int> g_SquelchActive;
+extern std::atomic<int> g_State;
 
 
 // experimental mutex to make sound card callbacks mutually exclusive
@@ -1506,6 +1509,14 @@ MainFrame::MainFrame(wxWindow *parent) : TopFrame(parent, wxID_ANY, _("FreeDV ")
         NULL,
         this
         );
+    pttPopupMenu_->AppendSeparator();
+    auto farganVoxMenuItem = pttPopupMenu_->AppendCheckItem(wxID_ANY, _("FARGAN VOX"));
+    pttPopupMenu_->Check(farganVoxMenuItem->GetId(), m_farganVoxEnabled);
+    pttPopupMenu_->Connect(
+        farganVoxMenuItem->GetId(), wxEVT_COMMAND_MENU_SELECTED,
+        wxCommandEventHandler(MainFrame::OnSetFarganVox),
+        NULL,
+        this);
 
     m_RxRunning.store(false, std::memory_order_release);
 
@@ -2564,58 +2575,66 @@ void MainFrame::OnTimer(wxTimerEvent &evt)
             m_maxLevel *= LEVEL_BETA;
         }
     }
-       // === 【フェーズ2 本番】Stage 2（最小電力中）にFARGANで発声を検知したら即時復帰 ===
-    if (g_tx.load(std::memory_order_relaxed) && m_pttLimitStage == 2)
+    // === 【FARGAN-VOX】受信中(RX)の音声検出による自動送信開始(RX -> TX) ===
+    if (m_farganVoxEnabled && !g_noiseReductionEnabled.load(std::memory_order_acquire))
     {
-        if (g_radeSilenceFrames.load(std::memory_order_relaxed) < 3) // 30ms以内に有音フレームあり
-        {
-            log_info("[Phase 2] Speech detected via FARGAN during Stage 2! Immediately restoring Normal Power.");
-            if (m_pttLimitTimer.IsRunning())
-            {
-                m_pttLimitTimer.Stop();
-            }
-            g_txLevel = m_savedTxLevel;
-            applyTxLevel();
-            m_pttLimitStage = 1;
-            m_pttLimitTimer.Start(2000, wxTIMER_ONE_SHOT);
-        }
+        // Guarantee TX Noise Suppression stays active during FARGAN VOX operation
+        g_noiseReductionEnabled.store(true, std::memory_order_release);
     }
 
- }
-
-#endif
-
-void MainFrame::OnPTTLimitTimer(wxTimerEvent&)
-{
+    static bool voxTriggerPending = false; // 重複トリガー防止フラグ
     if (g_tx.load(std::memory_order_relaxed))
     {
-        int silenceFrames = g_radeSilenceFrames.load(std::memory_order_relaxed);
-
-        if (m_pttLimitStage == 1) // Stage 1（2秒監視中）
+        voxTriggerPending = false; // 送信に入ったらペンディング解除
+    }
+    if (m_farganVoxEnabled && !g_tx.load(std::memory_order_relaxed) && !txChangeoverOccurring_ && !voxTriggerPending)
+     {
+        bool isRxReceiving = (g_State.load(std::memory_order_relaxed) > 0) || (g_SquelchActive.load(std::memory_order_relaxed) > 0);
+        if (isRxReceiving)
         {
-            if (silenceFrames >= 200) // 直近2.0秒間（200フレーム）無音が継続 ➔ 最小電力(-inf dB)へ
+            m_voxRxGuardTicks = 15;
+        }
+        else if (m_voxRxGuardTicks > 0)
+        {
+            m_voxRxGuardTicks--;
+        }
+        else
+        {
+            if (g_radeSpeechFrames.load(std::memory_order_relaxed) >= 3)
             {
-                log_info("[Phase 2] FARGAN Silent_State == TRUE (%d frames) at 2s. Moving to Min Power (-inf dB) (Stage 2: 10s).", silenceFrames);
-                g_txLevel = TX_ATTENUATION_MIN;
-                applyTxLevel();
-                g_txLevelScale.store(0.0f, std::memory_order_release); // ★この1行だけ追加
-                m_pttLimitStage = 2;
-                m_pttLimitTimer.Start(10000, wxTIMER_ONE_SHOT);
-            }
-            else // 直近2秒以内に発話あり ➔ 設定送信電力のまま監視継続
-            {
-                log_info("[Phase 2] FARGAN Speech active (silence=%d frames). Keeping Normal Power (Stage 1: 2s loop).", silenceFrames);
-                m_pttLimitStage = 1;
-                m_pttLimitTimer.Start(2000, wxTIMER_ONE_SHOT);
+                log_info("[FARGAN-VOX] Speech detected during RX! Auto-triggering PTT ON (RX -> TX).");
+                voxTriggerPending = true;
+                g_radeSpeechFrames.store(0, std::memory_order_relaxed);
+                g_radeSilenceFrames.store(0, std::memory_order_relaxed);
+                CallAfter([this]() {
+                    if (m_farganVoxEnabled && !g_tx.load(std::memory_order_relaxed) && !txChangeoverOccurring_)
+                    {
+                        m_btnTogPTT->SetValue(true);
+                        togglePTT();
+                    }
+                    voxTriggerPending = false;
+                });
             }
         }
-        else if (m_pttLimitStage == 2) // Stage 2（10秒制限満了 ➔ 設定送信電力へ復帰）
+    }
+}
+
+#endif
+void MainFrame::OnPTTLimitTimer(wxTimerEvent&)
+{
+    if (m_farganVoxEnabled && g_tx.load(std::memory_order_relaxed) && !txChangeoverOccurring_)
+    {
+        int silenceFrames = g_radeSilenceFrames.load(std::memory_order_relaxed);
+        if (silenceFrames >= 200)
         {
-            log_info("[Phase 2] 10s Limit reached. Restoring Normal Power & returning to Stage 1 (2s loop).");
-            g_txLevel = m_savedTxLevel;
-            applyTxLevel();
-            m_pttLimitStage = 1;
-            m_pttLimitTimer.Start(2000, wxTIMER_ONE_SHOT);
+            log_info("[FARGAN-VOX] 2.0s silence detected (%d frames). Auto-releasing PTT OFF (TX -> RX with EOO).", silenceFrames);
+            m_pttLimitStage = 0;
+            m_btnTogPTT->SetValue(false);
+            togglePTT();
+        }
+        else
+        {
+            m_pttLimitTimer.Start(500, wxTIMER_ONE_SHOT);
         }
     }
 }

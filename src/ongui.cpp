@@ -40,7 +40,7 @@ extern std::atomic<bool>   g_tx;
 extern std::atomic<int64_t> g_rxMutedUntilNs;
 extern std::atomic<int64_t> g_rxInputLatencyUs;
 extern std::atomic<int> g_radeSilenceFrames;
-
+extern std::atomic<int> g_radeSpeechFrames;
 
 // Maximum time to keep RX muted after TX while waiting for the radio to
 // confirm that it has stopped transmitting.
@@ -1276,6 +1276,36 @@ void MainFrame::OnSetMonitorTxAudioVol( wxCommandEvent& )
     popup->Popup();
 }
 
+extern std::atomic<bool> g_noiseReductionEnabled;
+
+void MainFrame::OnSetFarganVox( wxCommandEvent& event )
+{
+    m_farganVoxEnabled = event.IsChecked();
+
+    if (m_farganVoxEnabled)
+    {
+        // Force TX Noise Suppression active at pipeline level regardless of shared config state
+        g_noiseReductionEnabled.store(true, std::memory_order_release);
+    }
+    else
+    {
+        // Restore user's configured TX Noise Suppression state when leaving FARGAN VOX
+        g_noiseReductionEnabled.store(wxGetApp().appConfiguration.filterConfiguration.noiseReductionEnable, std::memory_order_release);
+    }
+
+    m_voxRxGuardTicks = 25; // 約0.5秒ガード
+    g_radeSpeechFrames.store(0, std::memory_order_relaxed);  // 切り替え直後の誤送信を防止
+    g_radeSilenceFrames.store(0, std::memory_order_relaxed);
+    m_btnTogPTT->SetLabel(m_farganVoxEnabled ? _("VOX") : _("&XMIT"));
+    log_info("[FARGAN-VOX] Mode switched to: %s", m_farganVoxEnabled ? "VOX" : "Manual XMIT");
+
+    if (!m_farganVoxEnabled && g_tx.load(std::memory_order_relaxed) && !txChangeoverOccurring_)
+    {
+        m_btnTogPTT->SetValue(false);
+        togglePTT();
+    }
+}
+
 //-------------------------------------------------------------------------
 // OnTogBtnPTTRightClick(): show right-click menu for PTT button
 //-------------------------------------------------------------------------
@@ -1805,10 +1835,10 @@ void MainFrame::togglePTT(void) {
 
         // g_tx governs when audio actually goes out during TX, so don't set to true until
         // after the delay occurs.
-        g_tx.store(true, std::memory_order_release);
+        g_tx.store(true, std::memory_order_release);        // Start Time-Out Timer if enabled (Manual XMIT only; disabled in FARGAN VOX mode).
 
-        // Start Time-Out Timer if enabled.
-        if (wxGetApp().appConfiguration.rigControlConfiguration.totTimerEnabled &&
+        if (!m_farganVoxEnabled &&
+            wxGetApp().appConfiguration.rigControlConfiguration.totTimerEnabled &&
             wxGetApp().appConfiguration.rigControlConfiguration.totTimerSecs > 0)
         {
             int totMs = wxGetApp().appConfiguration.rigControlConfiguration.totTimerSecs * 1000;
@@ -1838,7 +1868,7 @@ void MainFrame::togglePTT(void) {
     // here (similar to what's already done for ending TX while
     // using the voice keyer).
     m_btnTogPTT->SetValue(newTx);
-    m_btnTogPTT->SetLabel(_("&XMIT"));
+    m_btnTogPTT->SetLabel(m_farganVoxEnabled ? _("VOX") : _("&XMIT")); // ★修正：VOX中はVOX表記を維持
     m_btnTogPTT->SetBackgroundColour(m_btnTogPTT->GetValue() ? *wxRED : wxNullColour);
 #if !defined(__APPLE__)
     // macOS limitations prevent the foreground color of toggle buttons from being 
@@ -1862,7 +1892,7 @@ void MainFrame::togglePTT(void) {
 
         else
     {
-        // === 【フェーズ1改造】送信停止時にDTXタイマーを停止し設定送信電力＆Stage 0にリセット ===
+        // Stop FARGAN-VOX silence timer on TX stop, restore configured TX level, and reset to Stage 0.
         if (m_pttLimitTimer.IsRunning())
         {
             m_pttLimitTimer.Stop();
@@ -1873,17 +1903,8 @@ void MainFrame::togglePTT(void) {
             applyTxLevel();
         }
         m_pttLimitStage = 0;
-        log_info("[Phase 1] TX stopped. DTX Timer stopped, Normal Power restored, reset to Stage 0.");
-
-        if (m_pttLimitTimer.IsRunning())
-        {
-            m_pttLimitTimer.Stop();
-        }
-        m_pttLimitStage = 0;
-        log_info("[Phase 1] TX stopped. DTX Timer stopped and reset to Stage 0.");
-
+        log_info("[FARGAN-VOX] TX stopped. Silence timer stopped, TX level restored, reset to Stage 0.");
         micSpeakerBox->SetLabel("Speaker &Level");
-
         m_sliderMicSpkrLevel->SetValue(wxGetApp().appConfiguration.filterConfiguration.spkOutChannel.volInDB * 10);
         wxString fmtString = wxString::Format(MIC_SPKR_LEVEL_FORMAT_STR, wxNumberFormatter::ToString((double)wxGetApp().appConfiguration.filterConfiguration.spkOutChannel.volInDB, 1), DECIBEL_STR);
         m_txtMicSpkrLevelNum->SetLabel(fmtString);
