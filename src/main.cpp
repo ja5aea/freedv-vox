@@ -226,6 +226,8 @@ extern std::atomic<int> g_radeSpeechFrames;
 extern std::atomic<int> g_SquelchActive;
 extern std::atomic<int> g_State;
 
+std::atomic<bool> g_farganVoxEnabled{false};
+
 
 // experimental mutex to make sound card callbacks mutually exclusive
 // TODO: review code and see if we need this any more, as fifos should

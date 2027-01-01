@@ -1277,10 +1277,12 @@ void MainFrame::OnSetMonitorTxAudioVol( wxCommandEvent& )
 }
 
 extern std::atomic<bool> g_noiseReductionEnabled;
+extern std::atomic<bool> g_farganVoxEnabled;
 
 void MainFrame::OnSetFarganVox( wxCommandEvent& event )
 {
     m_farganVoxEnabled = event.IsChecked();
+    g_farganVoxEnabled.store(m_farganVoxEnabled, std::memory_order_release);
 
     if (m_farganVoxEnabled)
     {

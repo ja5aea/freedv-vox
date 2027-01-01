@@ -63,6 +63,7 @@ std::atomic<bool>   endingTx(false);
 std::atomic<bool>   g_queueResync(false);
 std::atomic<bool>   g_voice_keyer_tx(false);
 std::atomic<bool>   g_agcEnabled(false);
+std::atomic<bool>   g_farganVoxEnabled{false};
 std::atomic<bool>   g_noiseReductionEnabled(false);
 std::atomic<bool>   g_monitorTxAudio(false);
 std::atomic<bool>   g_monitorVoiceKeyerAudio(false);

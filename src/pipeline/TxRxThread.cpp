@@ -129,6 +129,7 @@ extern std::atomic<bool> g_monitorVoiceKeyerAudio;
 extern std::atomic<float> g_monitorTxAudioVol;
 extern std::atomic<float> g_monitorVoiceKeyerAudioVol;
 extern std::atomic<int> g_noiseSNR;
+extern std::atomic<bool> g_farganVoxEnabled;
 
 #include "../freedv_interface.h"
 extern FreeDVInterface freedvInterface;
@@ -828,8 +829,7 @@ void TxRxThread::txProcessing_(IRealtimeHelper* helper) FREEDV_NONBLOCKING
     //  TX side processing --------------------------------------------
     //
     bool tmpHalfDuplex = g_half_duplex.load(std::memory_order_acquire);
-    if (((g_nSoundCards.load(std::memory_order_acquire) == 2) && ((tmpHalfDuplex && g_tx.load(std::memory_order_acquire)) || !tmpHalfDuplex || g_voice_keyer_tx.load(std::memory_order_acquire) || g_recVoiceKeyerFile.load(std::memory_order_relaxed) || g_recFileFromMic.load(std::memory_order_relaxed) || true))) {
-
+    if (((g_nSoundCards.load(std::memory_order_acquire) == 2) && ((tmpHalfDuplex && g_tx.load(std::memory_order_acquire)) || !tmpHalfDuplex || g_voice_keyer_tx.load(std::memory_order_acquire) || g_recVoiceKeyerFile.load(std::memory_order_relaxed) || g_recFileFromMic.load(std::memory_order_relaxed) || g_farganVoxEnabled.load(std::memory_order_acquire)))) {
         if (deferReset_)
         {
             // We just entered TX from RX.
@@ -962,29 +962,26 @@ void TxRxThread::txProcessing_(IRealtimeHelper* helper) FREEDV_NONBLOCKING
                 log_info("  nout: %d", nout);
                 FREEDV_END_VERIFIED_SAFE
             }
-                if (outputSamples != nullptr)
-            {
-                // === 【FARGAN-VOX】受信待機中(g_tx == false)はOFDM波形を絶対に送信出力へ出さない ===
-                if (g_tx.load(std::memory_order_acquire) || g_voice_keyer_tx.load(std::memory_order_acquire))
+            if (outputSamples != nullptr)
                 {
-                    if (cbData->outfifo1->write(outputSamples, nout) != 0)
+                    // FARGAN-VOX 受信待機中(g_tx == false)はOFDM波形を送信出力へ出さない
+                    if (g_tx.load(std::memory_order_acquire) || g_voice_keyer_tx.load(std::memory_order_acquire) || !g_farganVoxEnabled.load(std::memory_order_acquire))
                     {
-                        FREEDV_BEGIN_VERIFIED_SAFE
-                        log_warn("TX outfifo1 full, dropped %d samples (free=%d)", nout, cbData->outfifo1->numFree());
-                        FREEDV_END_VERIFIED_SAFE
+                        if (cbData->outfifo1->write(outputSamples, nout) != 0)
+                        {
+                            FREEDV_BEGIN_VERIFIED_SAFE
+                            log_warn("TX outfifo1 full, dropped %d samples (free=%d)", nout, cbData->outfifo1->numFree());
+                            FREEDV_END_VERIFIED_SAFE
+                        }
+                    }
+                    else
+                    {
+                        memset(outputSamples, 0, sizeof(short) * nout);
+                        cbData->outfifo1->write(outputSamples, nout);
+                        deferReset_ = true;
                     }
                 }
-                else
-                {
-                    memset(outputSamples, 0, sizeof(short) * nout);
-                    cbData->outfifo1->write(outputSamples, nout);
-                    deferReset_ = true;
-                }
-            }
 
-
-
-            
 #if defined(ENABLE_PROCESSING_STATS)
             processingStats_.end();
 #endif // defined(ENABLE_PROCESSING_STATS)
