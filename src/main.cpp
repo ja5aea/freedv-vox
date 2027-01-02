@@ -2591,7 +2591,7 @@ void MainFrame::OnTimer(wxTimerEvent &evt)
     }
     if (m_farganVoxEnabled && !g_tx.load(std::memory_order_relaxed) && !txChangeoverOccurring_ && !voxTriggerPending)
      {
-        bool isRxReceiving = (g_State.load(std::memory_order_relaxed) > 0) || (g_SquelchActive.load(std::memory_order_relaxed) > 0);
+        bool isRxReceiving = (g_State.load(std::memory_order_relaxed) > 0);
         if (isRxReceiving)
         {
             m_voxRxGuardTicks = 15;
