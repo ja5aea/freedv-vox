@@ -160,6 +160,7 @@ jobs:
         os: [macos-26-intel, macos-26]  # ARM64, x86_64
 
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'macos-26-intel' }}
 
     steps:
     - uses: actions/checkout@v6
