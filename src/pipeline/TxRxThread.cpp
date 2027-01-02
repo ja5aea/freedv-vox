@@ -978,7 +978,7 @@ void TxRxThread::txProcessing_(IRealtimeHelper* helper) FREEDV_NONBLOCKING
                     {
                         memset(outputSamples, 0, sizeof(short) * nout);
                         cbData->outfifo1->write(outputSamples, nout);
-                        deferReset_ = true;
+//                        deferReset_ = true;   //
                     }
                 }
 
